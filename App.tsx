@@ -6,12 +6,19 @@ import PostCard from './components/PostCard';
 import AIChat from './components/AIChat';
 import AuthScreen from './components/AuthScreen';
 import UserCard from './components/UserCard';
+import EditProfileModal from './components/EditProfileModal';
 import { INITIAL_POSTS, MOCK_USERS } from './constants';
-import { Post, SearchResult, User } from './types';
-import { Sparkles, Image as ImageIcon, Search, ExternalLink, TrendingUp, Users, Upload, X } from 'lucide-react';
-import { improveCaption, generatePostImage, exploreTrends } from './services/geminiService';
+import { Post, SearchResult, User, Notification } from './types';
+// Fixed missing Globe import from lucide-react
+import { Sparkles, Image as ImageIcon, Search, ExternalLink, TrendingUp, Users, Upload, X, SearchSlash, Settings, Camera, Bell, Heart, MessageCircle, UserPlus, Play, Wand2, Maximize, FileVideo, Cpu, Zap, Globe } from 'lucide-react';
+import { improveCaption, generateProImage, exploreTrends, generateVeoVideo, editImageWithAI, analyzeMedia } from './services/geminiService';
 
 const App: React.FC = () => {
+  const [registeredUsers, setRegisteredUsers] = useState<User[]>(() => {
+    const saved = localStorage.getItem('giresun_users');
+    return saved ? JSON.parse(saved) : MOCK_USERS.map(u => ({ ...u, email: `${u.handle.replace('@', '')}@giresun.social` }));
+  });
+
   const [currentUser, setCurrentUser] = useState<User | null>(() => {
     const saved = localStorage.getItem('lumina_user');
     return saved ? JSON.parse(saved) : null;
@@ -19,84 +26,55 @@ const App: React.FC = () => {
   
   const [posts, setPosts] = useState<Post[]>(INITIAL_POSTS);
   const [users, setUsers] = useState<User[]>(MOCK_USERS);
+  const [notifications, setNotifications] = useState<Notification[]>(() => {
+    const saved = localStorage.getItem('giresun_notifications');
+    return saved ? JSON.parse(saved).map((n: any) => ({ ...n, timestamp: new Date(n.timestamp) })) : [];
+  });
 
-  const handleLogin = (userData: { name: string; handle: string; email: string }) => {
-    const newUser: User = {
-      id: `user_${Date.now()}`,
-      name: userData.name || 'Giresunlu Hemşerimiz',
-      handle: userData.handle || `@user${Date.now().toString().slice(-4)}`,
-      avatar: `https://picsum.photos/seed/${userData.email || 'guest'}/200`,
-      bio: 'Giresun Sosyal dünyasına hoş geldim! Fındığın başkentinden selamlar! 🌰🌿',
-      followers: 0,
-      following: 0
-    };
-    setCurrentUser(newUser);
-    localStorage.setItem('lumina_user', JSON.stringify(newUser));
-    localStorage.setItem('lumina_auth', 'true');
+  useEffect(() => {
+    localStorage.setItem('giresun_users', JSON.stringify(registeredUsers));
+  }, [registeredUsers]);
+
+  useEffect(() => {
+    localStorage.setItem('giresun_notifications', JSON.stringify(notifications));
+  }, [notifications]);
+
+  const addNotification = (notif: Omit<Notification, 'id' | 'timestamp' | 'isRead'>) => {
+    setNotifications(prev => [{ ...notif, id: `notif_${Date.now()}`, timestamp: new Date(), isRead: false }, ...prev]);
   };
 
-  const handleLogout = () => {
-    setCurrentUser(null);
-    localStorage.removeItem('lumina_user');
-    localStorage.removeItem('lumina_auth');
+  const markAllAsRead = () => setNotifications(prev => prev.map(n => ({ ...n, isRead: true })));
+  const unreadCount = notifications.filter(n => !n.isRead).length;
+
+  const handleAuth = (userData: { name: string; handle: string; email: string }, isRegister: boolean): string | null => {
+    if (isRegister) return 'verification_sent';
+    let user = registeredUsers.find(u => (u as any).email === userData.email);
+    if (!user && userData.name) {
+      user = { id: `u_${Date.now()}`, ...userData, avatar: `https://picsum.photos/seed/${userData.email}/200`, followers: 0, following: 0 } as any;
+      setRegisteredUsers(p => [...p, user!]);
+    }
+    if (user) { setCurrentUser(user); localStorage.setItem('lumina_user', JSON.stringify(user)); return 'success'; }
+    return 'user_not_found';
   };
 
-  const handleLike = (id: string) => {
-    setPosts(prev => prev.map(p => p.id === id ? { ...p, isLiked: !p.isLiked, likes: p.isLiked ? p.likes - 1 : p.likes + 1 } : p));
-  };
-
-  const handleFollow = (id: string) => {
+  const handleUpdateUser = (updatedData: Partial<User>) => {
     if (!currentUser) return;
-    setUsers(prev => prev.map(u => {
-      if (u.id === id) {
-        const isNowFollowing = !u.isFollowing;
-        const updatedCurrentUser = {
-          ...currentUser,
-          following: isNowFollowing ? currentUser.following + 1 : currentUser.following - 1
-        };
-        setCurrentUser(updatedCurrentUser);
-        localStorage.setItem('lumina_user', JSON.stringify(updatedCurrentUser));
-        
-        return { 
-          ...u, 
-          isFollowing: isNowFollowing, 
-          followers: isNowFollowing ? u.followers + 1 : u.followers - 1 
-        };
-      }
-      return u;
-    }));
+    const updatedUser = { ...currentUser, ...updatedData };
+    setCurrentUser(updatedUser);
+    localStorage.setItem('lumina_user', JSON.stringify(updatedUser));
   };
 
-  const handleAddPost = (content: string, image: string | null) => {
-    if (!currentUser) return;
-    const newPost: Post = {
-      id: Date.now().toString(),
-      userId: currentUser.id,
-      userName: currentUser.name,
-      userHandle: currentUser.handle,
-      userAvatar: currentUser.avatar,
-      content,
-      image: image || undefined,
-      likes: 0,
-      comments: [],
-      timestamp: new Date()
-    };
-    setPosts([newPost, ...posts]);
-  };
-
-  if (!currentUser) {
-    return <AuthScreen onLogin={handleLogin} />;
-  }
+  if (!currentUser) return <AuthScreen onLogin={handleAuth} />;
 
   return (
     <Router>
-      <Layout currentUser={currentUser} onLogout={handleLogout}>
+      <Layout currentUser={currentUser} unreadCount={unreadCount} onLogout={() => setCurrentUser(null)}>
         <Routes>
-          <Route path="/" element={<FeedPage posts={posts} onLike={handleLike} />} />
-          <Route path="/create" element={<CreatePage onAddPost={handleAddPost} />} />
-          <Route path="/explore" element={<ExplorePage users={users} onFollow={handleFollow} />} />
-          <Route path="/profile" element={<ProfilePage user={currentUser} posts={posts.filter(p => p.userId === currentUser.id)} />} />
-          <Route path="/trends" element={<ExplorePage users={users} onFollow={handleFollow} />} />
+          <Route path="/" element={<FeedPage posts={posts} onLike={id => setPosts(ps => ps.map(p => p.id === id ? {...p, isLiked: !p.isLiked, likes: p.isLiked ? p.likes-1 : p.likes+1} : p))} />} />
+          <Route path="/create" element={<CreatePage onAddPost={(c, i) => setPosts([{id: Date.now().toString(), userId: currentUser.id, userName: currentUser.name, userHandle: currentUser.handle, userAvatar: currentUser.avatar, content: c, image: i || undefined, likes: 0, comments: [], timestamp: new Date()}, ...posts])} />} />
+          <Route path="/explore" element={<ExplorePage allUsers={registeredUsers} onFollow={() => {}} />} />
+          <Route path="/notifications" element={<NotificationsPage notifications={notifications} onMarkRead={markAllAsRead} />} />
+          <Route path="/profile" element={<ProfilePage user={currentUser} posts={posts.filter(p => p.userId === currentUser.id)} onUpdateUser={handleUpdateUser} />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
         <AIChat />
@@ -105,246 +83,266 @@ const App: React.FC = () => {
   );
 };
 
-const FeedPage = ({ posts, onLike }: { posts: Post[], onLike: (id: string) => void }) => {
-  return (
-    <div className="divide-y divide-slate-100">
-      <div className="p-6 border-b border-slate-100 flex items-center justify-between sticky top-0 bg-white/80 backdrop-blur-md z-10">
-        <h1 className="text-xl font-bold text-slate-900">Şehir Akışı</h1>
-        <TrendingUp className="text-emerald-600" size={24} />
-      </div>
-      {posts.length === 0 ? (
-        <div className="p-12 text-center text-slate-400">Henüz bir paylaşım yok. İlk fındığı sen at!</div>
-      ) : (
-        posts.map(post => (
-          <PostCard key={post.id} post={post} onLike={onLike} />
-        ))
-      )}
-    </div>
-  );
-};
+// --- Page Components ---
 
 const CreatePage = ({ onAddPost }: { onAddPost: (c: string, i: string | null) => void }) => {
   const [caption, setCaption] = useState('');
-  const [isImproving, setIsImproving] = useState(false);
-  const [isGeneratingImg, setIsGeneratingImg] = useState(false);
+  const [isGenerating, setIsGenerating] = useState<string | null>(null);
   const [displayImg, setDisplayImg] = useState<string | null>(null);
-  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [displayVid, setDisplayVid] = useState<string | null>(null);
+  const [aspectRatio, setAspectRatio] = useState<'1:1' | '16:9' | '9:16' | '4:3'>('1:1');
+  const [imgSize, setImgSize] = useState<'1K' | '2K' | '4K'>('1K');
+  const [editPrompt, setEditPrompt] = useState('');
   const navigate = useNavigate();
 
-  const handleImprove = async () => {
-    if (!caption) return;
-    setIsImproving(true);
-    const result = await improveCaption(caption);
-    setCaption(result);
-    setIsImproving(false);
-  };
-
-  const handleGenerateImg = async () => {
-    if (!caption) return;
-    setIsGeneratingImg(true);
-    const result = await generatePostImage(caption);
-    setDisplayImg(result);
-    setIsGeneratingImg(false);
-  };
-
-  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file) {
-      const reader = new FileReader();
-      reader.onloadend = () => setDisplayImg(reader.result as string);
-      reader.readAsDataURL(file);
+  const handleProGen = async () => {
+    if (!(await (window as any).aistudio.hasSelectedApiKey())) {
+      await (window as any).aistudio.openSelectKey();
     }
+    setIsGenerating('image');
+    const result = await generateProImage(caption, aspectRatio, imgSize);
+    if (result) setDisplayImg(result);
+    setIsGenerating(null);
   };
 
-  const handleSubmit = () => {
+  const handleVeoGen = async () => {
+    if (!(await (window as any).aistudio.hasSelectedApiKey())) {
+      await (window as any).aistudio.openSelectKey();
+    }
+    setIsGenerating('video');
+    const result = await generateVeoVideo(caption, displayImg || undefined, aspectRatio === '9:16' ? '9:16' : '16:9');
+    if (result) setDisplayVid(result);
+    setIsGenerating(null);
+  };
+
+  const handleEdit = async () => {
+    if (!displayImg || !editPrompt) return;
+    setIsGenerating('editing');
+    const result = await editImageWithAI(displayImg, editPrompt);
+    if (result) setDisplayImg(result);
+    setIsGenerating(null);
+  };
+
+  const handleImprove = async () => {
     if (!caption.trim()) return;
-    onAddPost(caption, displayImg);
-    navigate('/');
+    setIsGenerating('improving');
+    const improved = await improveCaption(caption);
+    setCaption(improved);
+    setIsGenerating(null);
   };
 
   return (
-    <div className="p-6 space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-500">
-      <div>
-        <h1 className="text-2xl font-black text-slate-900 mb-2 tracking-tight">Yeni Paylaşım</h1>
-        <p className="text-slate-500">Giresun'dan bir kare veya bir düşünce bırak...</p>
+    <div className="p-6 space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500">
+      <div className="flex items-center justify-between">
+        <h1 className="text-2xl font-black text-slate-900 tracking-tight">AI Medya Stüdyosu</h1>
+        <Sparkles className="text-emerald-600" />
       </div>
 
       <div className="space-y-4">
-        <textarea 
-          value={caption}
-          onChange={(e) => setCaption(e.target.value)}
-          placeholder="Neler oluyor?"
-          className="w-full h-40 p-5 bg-slate-50 border border-slate-100 rounded-[2rem] focus:ring-2 focus:ring-emerald-500 focus:bg-white focus:outline-none resize-none text-slate-800 transition-all text-lg"
-        />
+        <div className="relative">
+          <textarea 
+            value={caption}
+            onChange={(e) => setCaption(e.target.value)}
+            placeholder="Neler oluyor hemşerim? (AI için detaylı anlatım yapabilirsin)"
+            className="w-full h-32 p-4 bg-slate-50 border border-slate-200 rounded-2xl focus:ring-2 focus:ring-emerald-500 outline-none resize-none transition-all"
+          />
+          {isGenerating === 'improving' && (
+             <div className="absolute inset-0 bg-white/60 backdrop-blur-[2px] rounded-2xl flex items-center justify-center space-x-2 animate-pulse">
+                <Zap className="text-emerald-600 animate-bounce" size={20} />
+                <span className="font-bold text-emerald-800">Cümleyi fındık tadında süslüyorum...</span>
+             </div>
+          )}
+        </div>
 
-        <div className="flex flex-wrap gap-3">
-          <input type="file" accept="image/*" className="hidden" ref={fileInputRef} onChange={handleFileUpload} />
-          <button onClick={() => fileInputRef.current?.click()} className="flex items-center space-x-2 bg-emerald-50 text-emerald-700 px-5 py-3 rounded-2xl hover:bg-emerald-100 transition-all font-bold text-sm">
-            <Upload size={18} />
-            <span>Fotoğraf Yükle</span>
+        <div className="flex flex-wrap gap-2">
+          <button 
+            onClick={handleImprove} 
+            disabled={!!isGenerating || !caption.trim()}
+            className="flex items-center space-x-2 bg-emerald-50 text-emerald-700 px-4 py-2 rounded-xl font-bold text-xs hover:bg-emerald-100 transition-all disabled:opacity-50"
+          >
+            <Zap size={14} />
+            <span>Giresun Ağzıyla Süsle</span>
           </button>
-          <button onClick={handleImprove} disabled={isImproving || !caption} className="flex items-center space-x-2 bg-emerald-100/50 text-emerald-800 px-5 py-3 rounded-2xl hover:bg-emerald-100 transition-all disabled:opacity-50 font-bold text-sm">
-            <Sparkles size={18} />
-            <span>{isImproving ? 'Düzenleniyor...' : 'AI ile Güzelleştir'}</span>
+          <select value={aspectRatio} onChange={(e: any) => setAspectRatio(e.target.value)} className="bg-slate-100 px-3 py-2 rounded-xl text-xs font-bold outline-none border-none">
+            <option value="1:1">1:1 Kare</option>
+            <option value="16:9">16:9 Sinematik</option>
+            <option value="9:16">9:16 Hikaye</option>
+            <option value="4:3">4:3 Klasik</option>
+          </select>
+          <select value={imgSize} onChange={(e: any) => setImgSize(e.target.value)} className="bg-slate-100 px-3 py-2 rounded-xl text-xs font-bold outline-none border-none">
+            <option value="1K">1K Standart</option>
+            <option value="2K">2K Yüksek</option>
+            <option value="4K">4K Ultra HD</option>
+          </select>
+        </div>
+
+        <div className="grid grid-cols-2 gap-3">
+          <button onClick={handleProGen} disabled={!!isGenerating || !caption} className="flex items-center justify-center space-x-2 bg-emerald-600 text-white p-4 rounded-2xl font-bold hover:bg-emerald-700 disabled:opacity-50 transition-all active:scale-95 shadow-lg shadow-emerald-100">
+            {isGenerating === 'image' ? <Cpu className="animate-spin" /> : <ImageIcon size={20} />}
+            <span>{isGenerating === 'image' ? 'Çiziliyor...' : 'Görsel Üret'}</span>
           </button>
-          <button onClick={handleGenerateImg} disabled={isGeneratingImg || !caption} className="flex items-center space-x-2 bg-slate-100 text-slate-700 px-5 py-3 rounded-2xl hover:bg-slate-200 transition-all disabled:opacity-50 font-bold text-sm">
-            <ImageIcon size={18} />
-            <span>AI Görsel Üret</span>
+          <button onClick={handleVeoGen} disabled={!!isGenerating || !caption} className="flex items-center justify-center space-x-2 bg-slate-800 text-white p-4 rounded-2xl font-bold hover:bg-black disabled:opacity-50 transition-all active:scale-95 shadow-lg shadow-slate-200">
+            {isGenerating === 'video' ? <FileVideo className="animate-spin" /> : <Play size={20} />}
+            <span>{isGenerating === 'video' ? 'Canlanıyor...' : 'Video Üret'}</span>
           </button>
         </div>
       </div>
 
-      {displayImg && (
-        <div className="rounded-[2rem] overflow-hidden border-4 border-white shadow-xl relative group">
-          <img src={displayImg} className="w-full h-auto" alt="Post preview" />
-          <button onClick={() => setDisplayImg(null)} className="absolute top-4 right-4 bg-white/90 p-3 rounded-full text-rose-500 hover:bg-white shadow-lg transition-all transform hover:scale-110">
-            <X size={20} />
-          </button>
-        </div>
-      )}
-
-      <button onClick={handleSubmit} disabled={!caption.trim()} className="w-full bg-emerald-600 text-white font-black py-5 rounded-[2rem] hover:bg-emerald-700 shadow-xl shadow-emerald-100 transition-all active:scale-[0.98] disabled:opacity-50 text-lg">
-        Paylaş ve Yay
-      </button>
-    </div>
-  );
-};
-
-const ExplorePage = ({ users, onFollow }: { users: User[], onFollow: (id: string) => void }) => {
-  const [query, setQuery] = useState('');
-  const [isSearching, setIsSearching] = useState(false);
-  const [result, setResult] = useState<{ text: string, sources: SearchResult[] } | null>(null);
-
-  const handleSearch = async () => {
-    if (!query) return;
-    setIsSearching(true);
-    const data = await exploreTrends(query);
-    setResult(data);
-    setIsSearching(false);
-  };
-
-  return (
-    <div className="p-6 space-y-8 pb-12">
-      <div className="relative">
-        <input 
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          onKeyDown={(e) => e.key === 'Enter' && handleSearch()}
-          placeholder="Giresun ve ötesini keşfet..."
-          className="w-full pl-14 pr-6 py-5 bg-slate-100 border-none rounded-3xl focus:ring-2 focus:ring-emerald-500 focus:bg-white transition-all outline-none text-lg shadow-inner"
-        />
-        <Search className="absolute left-5 top-5 text-slate-400" size={24} />
-      </div>
-
-      <div className="space-y-4">
-        <div className="flex items-center space-x-2 px-2">
-          <Users className="text-emerald-600" size={20} />
-          <h3 className="font-black text-slate-800 uppercase tracking-wider text-xs">Yeni Hemşerilerle Tanış</h3>
-        </div>
-        <div className="grid grid-cols-1 gap-3">
-          {users.map(user => (
-            <UserCard key={user.id} user={user} onFollow={onFollow} />
-          ))}
-        </div>
-      </div>
-
-      {isSearching && (
-        <div className="space-y-4 animate-pulse p-6 bg-slate-50 rounded-3xl">
-          <div className="h-8 bg-emerald-100 rounded-lg w-1/3"></div>
-          <div className="h-4 bg-slate-200 rounded-lg w-full"></div>
-          <div className="h-4 bg-slate-200 rounded-lg w-2/3"></div>
-        </div>
-      )}
-
-      {result && (
-        <div className="space-y-6 animate-in fade-in duration-500">
-          <div className="bg-emerald-600 p-8 rounded-[2.5rem] text-white shadow-2xl shadow-emerald-200">
-            <div className="flex items-center space-x-2 mb-4 text-emerald-100">
-              <Sparkles size={20} />
-              <span className="font-bold text-sm uppercase tracking-widest">AI Şehir Rehberi</span>
-            </div>
-            <p className="text-white leading-relaxed text-lg">{result.text}</p>
+      {(displayImg || displayVid) && (
+        <div className="space-y-4">
+          <div className="rounded-3xl overflow-hidden border-4 border-white shadow-2xl relative bg-slate-100">
+            {displayVid ? (
+              <video src={displayVid} controls autoPlay loop className="w-full" />
+            ) : (
+              <img src={displayImg!} className="w-full" alt="Generated" />
+            )}
+            <button onClick={() => {setDisplayImg(null); setDisplayVid(null);}} className="absolute top-4 right-4 bg-white/80 p-2 rounded-full text-rose-500 hover:bg-white transition-all transform hover:scale-110"><X size={20}/></button>
           </div>
 
-          {result.sources.length > 0 && (
-            <div className="space-y-3">
-              <h3 className="font-bold text-slate-900 px-2">Kaynaklar</h3>
-              <div className="grid grid-cols-1 gap-2">
-                {result.sources.map((source, i) => (
-                  <a key={i} href={source.uri} target="_blank" rel="noopener noreferrer" className="flex items-center justify-between p-5 bg-white border border-slate-100 rounded-2xl hover:border-emerald-300 hover:shadow-lg transition-all group">
-                    <span className="text-slate-700 font-bold truncate pr-4">{source.title}</span>
-                    <ExternalLink size={18} className="text-slate-300 group-hover:text-emerald-600 shrink-0" />
-                  </a>
-                ))}
+          {displayImg && !displayVid && (
+            <div className="p-4 bg-white border border-slate-100 rounded-3xl shadow-sm space-y-3">
+              <div className="flex items-center space-x-2 text-emerald-600 mb-2">
+                <Wand2 size={16} />
+                <span className="text-xs font-black uppercase tracking-widest">Görsel Laboratuvarı</span>
+              </div>
+              <div className="flex space-x-2">
+                <input 
+                  value={editPrompt} 
+                  onChange={e => setEditPrompt(e.target.value)}
+                  placeholder="Örn: Fındık bahçesi ekle, havayı güneşli yap..."
+                  className="flex-1 bg-slate-50 border border-slate-100 rounded-xl px-4 text-sm outline-none focus:ring-1 focus:ring-emerald-300"
+                />
+                <button onClick={handleEdit} disabled={isGenerating === 'editing' || !editPrompt.trim()} className="bg-emerald-100 text-emerald-700 px-4 py-2 rounded-xl font-bold text-xs hover:bg-emerald-200 disabled:opacity-50">
+                  {isGenerating === 'editing' ? '...' : 'Düzenle'}
+                </button>
               </div>
             </div>
           )}
         </div>
       )}
+
+      <button onClick={() => { onAddPost(caption, displayImg); navigate('/'); }} disabled={!caption.trim() || !!isGenerating} className="w-full bg-emerald-600 text-white font-black py-5 rounded-[2.5rem] shadow-xl hover:bg-emerald-700 active:scale-95 transition-all text-lg disabled:opacity-50 shadow-emerald-200">
+        Şimdi Paylaş
+      </button>
     </div>
   );
 };
 
-const ProfilePage = ({ user, posts }: { user: User, posts: Post[] }) => {
+const NotificationsPage = ({ notifications, onMarkRead }: { notifications: Notification[], onMarkRead: () => void }) => {
+  useEffect(() => { onMarkRead(); }, []);
   return (
-    <div className="pb-10 animate-in fade-in duration-700">
-      <div className="h-56 bg-gradient-to-br from-emerald-600 via-emerald-500 to-teal-600 relative">
-        <div className="absolute -bottom-16 left-8">
-          <img src={user.avatar} className="w-36 h-36 rounded-[2.5rem] border-8 border-white shadow-2xl object-cover transform rotate-3" alt="Profile" />
-        </div>
+    <div className="divide-y divide-slate-100">
+      <div className="p-6 border-b border-slate-100 bg-white sticky top-0 z-10 flex items-center justify-between">
+        <h1 className="text-xl font-bold text-slate-900">Bildirimler</h1>
+        <Bell className="text-emerald-600" />
       </div>
-      
-      <div className="pt-24 px-8 space-y-8">
-        <div className="flex justify-between items-start">
-          <div>
-            <h1 className="text-3xl font-black text-slate-900 tracking-tight leading-none">{user.name}</h1>
-            <p className="text-slate-500 font-medium mt-1">{user.handle}</p>
-          </div>
-          <button className="px-8 py-3 bg-white border-2 border-slate-100 rounded-2xl font-black text-slate-700 hover:bg-slate-50 hover:border-emerald-200 transition-all shadow-sm active:scale-95">
-            Profili Düzenle
-          </button>
-        </div>
-
-        <p className="text-slate-700 leading-relaxed text-xl max-w-xl">{user.bio}</p>
-
-        <div className="flex space-x-12">
-          <div className="flex flex-col">
-            <span className="font-black text-slate-900 text-2xl leading-none">{user.followers}</span>
-            <span className="text-slate-400 font-bold uppercase tracking-widest text-[10px] mt-2">Takipçi</span>
-          </div>
-          <div className="flex flex-col">
-            <span className="font-black text-slate-900 text-2xl leading-none">{user.following}</span>
-            <span className="text-slate-400 font-bold uppercase tracking-widest text-[10px] mt-2">Takip</span>
-          </div>
-          <div className="flex flex-col">
-            <span className="font-black text-slate-900 text-2xl leading-none">{posts.length}</span>
-            <span className="text-slate-400 font-bold uppercase tracking-widest text-[10px] mt-2">Paylaşım</span>
+      {notifications.length === 0 ? <div className="p-20 text-center text-slate-400">Bildirim yok ula!</div> : notifications.map(n => (
+        <div key={n.id} className={`p-6 flex items-start space-x-4 hover:bg-slate-50 transition-colors ${!n.isRead ? 'bg-emerald-50/20' : 'bg-white'}`}>
+          <img src={n.userAvatar} className="w-12 h-12 rounded-full object-cover border-2 border-white shadow-sm" />
+          <div className="flex-1">
+            <p className="text-sm"><span className="font-bold text-slate-900">{n.userName}</span> {n.text}</p>
+            <p className="text-xs text-slate-400 mt-1">{n.timestamp.toLocaleTimeString()}</p>
           </div>
         </div>
+      ))}
+    </div>
+  );
+};
 
-        <div className="border-t border-slate-100 pt-8">
-          <h2 className="font-black text-slate-900 text-sm uppercase tracking-widest mb-6">Senin Karelerin</h2>
-          {posts.length === 0 ? (
-            <div className="text-center py-12 bg-slate-50 rounded-3xl border border-dashed border-slate-200">
-              <p className="text-slate-400 font-medium">Henüz bir paylaşım yapmadın.</p>
-            </div>
-          ) : (
-            <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
-               {posts.map(post => (
-                 <div key={post.id} className="aspect-square bg-slate-100 rounded-2xl overflow-hidden border-2 border-white shadow-sm hover:shadow-md transition-all cursor-pointer group">
-                   {post.image ? (
-                     <img src={post.image} className="w-full h-full object-cover group-hover:scale-110 transition-transform duration-500" />
-                   ) : (
-                     <div className="w-full h-full flex items-center justify-center p-4 text-xs font-bold text-slate-400 bg-slate-50 text-center">
-                        {post.content.substring(0, 40)}...
-                     </div>
-                   )}
-                 </div>
-               ))}
+const FeedPage = ({ posts, onLike }: { posts: Post[], onLike: (id: string) => void }) => (
+  <div className="divide-y divide-slate-100">
+    <div className="p-6 border-b border-slate-100 flex items-center justify-between sticky top-0 bg-white/80 backdrop-blur-md z-10">
+      <h1 className="text-xl font-bold text-slate-900">Şehir Akışı</h1>
+      <TrendingUp className="text-emerald-600" />
+    </div>
+    {posts.length === 0 ? (
+      <div className="p-20 text-center text-slate-400">Akış henüz boş, fındık fırlatılmamış ula!</div>
+    ) : posts.map(post => <PostCard key={post.id} post={post} onLike={onLike} />)}
+  </div>
+);
+
+const ExplorePage = ({ allUsers, onFollow }: { allUsers: User[], onFollow: (id: string) => void }) => {
+  const [q, setQ] = useState('');
+  const [isSearchingAI, setIsSearchingAI] = useState(false);
+  const [searchResult, setSearchResult] = useState<{text: string, sources: SearchResult[]} | null>(null);
+
+  const handleAISearch = async () => {
+    if (!q.trim()) return;
+    setIsSearchingAI(true);
+    const res = await exploreTrends(q);
+    setSearchResult(res);
+    setIsSearchingAI(false);
+  };
+
+  return (
+    <div className="p-6 space-y-6">
+      <div className="relative">
+        <input 
+          value={q} 
+          onChange={e => setQ(e.target.value)} 
+          onKeyDown={e => e.key === 'Enter' && handleAISearch()}
+          placeholder="İsim ara veya trendleri sorgula (Enter)..." 
+          className="w-full pl-12 pr-4 py-4 bg-slate-100 rounded-2xl outline-none focus:ring-2 focus:ring-emerald-500 focus:bg-white transition-all" 
+        />
+        <Search className="absolute left-4 top-4 text-slate-400" />
+      </div>
+
+      {isSearchingAI && (
+        <div className="p-6 bg-emerald-50 rounded-3xl animate-pulse flex items-center space-x-3">
+          <Sparkles className="text-emerald-500 animate-spin" size={24} />
+          <span className="font-bold text-emerald-800">Şehir rehberini tarıyorum hemşerim...</span>
+        </div>
+      )}
+
+      {searchResult && (
+        <div className="bg-white border border-slate-100 rounded-3xl p-6 shadow-sm space-y-4 animate-in fade-in slide-in-from-top-2">
+          <div className="flex items-center space-x-2 text-emerald-600">
+             <Globe size={18} />
+             <span className="font-black text-xs uppercase tracking-widest">Giresun Haberleri</span>
+          </div>
+          <p className="text-slate-700 leading-relaxed">{searchResult.text}</p>
+          {searchResult.sources.length > 0 && (
+            <div className="flex flex-wrap gap-2">
+              {searchResult.sources.map((s, i) => (
+                <a key={i} href={s.uri} target="_blank" rel="noreferrer" className="text-[10px] bg-slate-50 text-slate-500 px-3 py-1 rounded-full border border-slate-100 hover:text-emerald-600">{s.title}</a>
+              ))}
             </div>
           )}
         </div>
+      )}
+
+      <div className="grid gap-3">{allUsers.map(u => <UserCard key={u.id} user={u} onFollow={onFollow} />)}</div>
+    </div>
+  );
+};
+
+const ProfilePage = ({ user, posts, onUpdateUser }: { user: User, posts: Post[], onUpdateUser: (data: Partial<User>) => void }) => {
+  const [isEditOpen, setIsEditOpen] = useState(false);
+  return (
+    <div className="pb-10">
+      <div onClick={() => setIsEditOpen(true)} className="h-64 relative bg-slate-200 overflow-hidden group cursor-pointer">
+        {user.coverPhoto ? <img src={user.coverPhoto} className="w-full h-full object-cover transition-transform group-hover:scale-105 duration-700" /> : <div className="w-full h-full bg-emerald-600" />}
+        <div className="absolute inset-0 bg-black/20 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-white">
+           <Camera size={32} />
+        </div>
+        <div className="absolute -bottom-16 left-8"><img src={user.avatar} className="w-36 h-36 rounded-[2.5rem] border-8 border-white shadow-2xl object-cover hover:rotate-2 transition-transform" /></div>
       </div>
+      <div className="pt-24 px-8 space-y-6">
+        <div className="flex justify-between items-start">
+          <div>
+            <h1 className="text-3xl font-black text-slate-900 tracking-tight">{user.name}</h1>
+            <p className="text-slate-500 font-medium">{user.handle}</p>
+          </div>
+          <button onClick={() => setIsEditOpen(true)} className="px-6 py-2 bg-white border border-slate-200 rounded-xl font-bold text-sm hover:bg-slate-50 transition-all">Düzenle</button>
+        </div>
+        <p className="text-slate-700 text-lg leading-relaxed">{user.bio}</p>
+        <div className="flex space-x-8">
+          <div className="flex flex-col"><span className="font-black text-xl text-slate-900">{user.followers}</span><span className="text-xs text-slate-400 font-bold uppercase tracking-widest">Takipçi</span></div>
+          <div className="flex flex-col"><span className="font-black text-xl text-slate-900">{user.following}</span><span className="text-xs text-slate-400 font-bold uppercase tracking-widest">Takip</span></div>
+          <div className="flex flex-col"><span className="font-black text-xl text-slate-900">{posts.length}</span><span className="text-xs text-slate-400 font-bold uppercase tracking-widest">Fındık</span></div>
+        </div>
+      </div>
+      <EditProfileModal user={user} isOpen={isEditOpen} onClose={() => setIsEditOpen(false)} onSave={onUpdateUser} />
     </div>
   );
 };

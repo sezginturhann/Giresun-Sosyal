@@ -4,10 +4,12 @@ export interface User {
   name: string;
   handle: string;
   avatar: string;
+  coverPhoto?: string;
   bio?: string;
   followers: number;
   following: number;
   isFollowing?: boolean;
+  email?: string;
 }
 
 export interface Comment {
@@ -30,6 +32,18 @@ export interface Post {
   comments: Comment[];
   timestamp: Date;
   isLiked?: boolean;
+}
+
+export interface Notification {
+  id: string;
+  type: 'like' | 'comment' | 'follow';
+  userId: string;
+  userName: string;
+  userAvatar: string;
+  postId?: string;
+  text: string;
+  timestamp: Date;
+  isRead: boolean;
 }
 
 export interface SearchResult {
