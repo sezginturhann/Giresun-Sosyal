@@ -1,0 +1,8 @@
+{
+  "name": "Giresun Sosyal",
+  "description": "Modern, AI destekli Giresun sosyal medya uygulaması. Akıllı akış, AI görsel üretimi ve Google Arama destekli keşfetme özellikleri.",
+  "requestFramePermissions": [
+    "camera",
+    "microphone"
+  ]
+}
